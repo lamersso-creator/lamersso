@@ -28,7 +28,6 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.5));
 const world = new World(scene);
 const player = new Player(scene);
 const vehicles = new VehicleManager(scene, world);
-const ai = new AIManager(scene, world);
 const ui = new UI();
 const missions = new MissionManager(player, ui);
 const audio = new AudioManager();
@@ -101,7 +100,6 @@ function loop() {
     player.mesh.position.copy(player.inCar.mesh.position);
   }
   vehicles.update(dt, player);
-  ai.update(dt, player, vehicles);
   missions.update(dt);
   ui.update(player, missions);
 
