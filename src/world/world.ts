@@ -1,13 +1,14 @@
 import * as THREE from 'three';
+import { concreteTexture, asphaltTexture, brickTexture, woodTexture, metalTexture, glassTexture, redEarthTexture } from './materials';
 
 export class World {
   scene: any;
   constructor(scene: any) {
     this.scene = scene;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.MeshStandardMaterial({ color: 0xc2a86b, roughness: 0.9 }));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), redEarthTexture());
     ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.8 });
+    const roadMat = asphaltTexture();
     for (let i = -560; i <= 560; i += 120) {
       const r = new THREE.Mesh(new THREE.PlaneGeometry(1200, 22), roadMat); r.rotation.x = -Math.PI / 2; r.position.set(0, 0.03, i); scene.add(r);
       const r2 = new THREE.Mesh(new THREE.PlaneGeometry(22, 1200), roadMat); r2.rotation.x = -Math.PI / 2; r2.position.set(i, 0.03, 0); scene.add(r2);
@@ -16,7 +17,7 @@ export class World {
       sw.rotation.x = -Math.PI / 2; sw.position.set(0, 0.04, i + 14); scene.add(sw);
     }
 
-    const matWall = (c: number) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 });
+    const matWall = (c: number) => { const m = concreteTexture(); m.color = new THREE.Color(c); return m; };
     const colors = [0xd9c09a, 0xb8865b, 0xffffff, 0xe8d4a8, 0xcccccc];
 
     const makeBuilding = (x:number,z:number,w:number,h:number,d:number,color:number, type:number) => {
