@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>GTA 6 - Afrique</title>
+<style>
+  body { margin:0; overflow:hidden; background:#000; font-family: 'Segoe UI', sans-serif; }
+  canvas { display:block; }
+  #ui { position:fixed; top:10px; left:10px; color:#fff; font-size:14px; text-shadow:1px 1px 2px #000; z-index:10; }
+  #minimap { position:fixed; bottom:10px; right:10px; border:2px solid #fff; background:#1a3a1a; z-index:10; }
+  #msg { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); color:#ffcc00; font-size:28px; text-shadow:2px 2px 4px #000; z-index:10; pointer-events:none; }
+  #controls { position:fixed; bottom:10px; left:10px; color:#aaa; font-size:12px; z-index:10; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <div>Argent: <span id="money">0</span> FCFA</div>
+  <div>Sante: <span id="hp">100</span></div>
+  <div>Recherche: <span id="wanted">0</span> etoiles</div>
+  <div>Mission: <span id="mission">Aucune</span></div>
+</div>
+<canvas id="game"></canvas>
+<canvas id="minimap" width="180" height="180"></canvas>
+<div id="msg"></div>
+<div id="controls">ZQSD/WASD: deplacer | E: entrer/sortir vehicule | Espace: tirer | Shift: courir | M: mission</div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+window.addEventListener('resize',()=>{canvas.width=window.innerWidth;canvas.height=window.innerHeight;});
+
+// World
+const WORLD = 4000;
+const keys = {};
+window.addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+
+// Player
+const player = { x:2000, y:2000, angle:0, speed:0, hp:100, money:0, wanted:0, inCar:null, running:false };
+const cars = [];
+for(let i=0;i<40;i++){
+  cars.push({ x:Math.random()*WORLD, y:Math.random()*WORLD, angle:Math.random()*Math.PI*2, speed:0, color:`hsl(${Math.random()*360},70%,50%)`, type: Math.random()<0.3?'taxi':'sedan' });
+}
+// NPCs
+const npcs = [];
+for(let i=0;i<60;i++){
+  npcs.push({ x:Math.random()*WORLD, y:Math.random()*WORLD, angle:Math.random()*Math.PI*2, speed:0.5+Math.random()*1, hp:100, state:'walk', timer:Math.random()*200 });
+}
+// Police
+const police = [];
+// Bullets
+const bullets = [];
+// Buildings (African city blocks)
+const buildings = [];
+for(let i=0;i<80;i++){
+  buildings.push({ x:Math.random()*WORLD, y:Math.random()*WORLD, w:60+Math.random()*120, h:60+Math.random()*120, color:`hsl(${20+Math.random()*40},30%,${20+Math.random()*20}%)`, type: Math.random()<0.4?'house':'shop' });
+}
+// Trees (savanna)
+const trees = [];
+for(let i=0;i<120;i++){
+  trees.push({ x:Math.random()*WORLD, y:Math.random()*WORLD, r:8+Math.random()*14 });
+}
+// Roads: simple grid
+const roads = [];
+for(let i=0;i<WORLD;i+=400){ roads.push({x1:0,y1:i,x2:WORLD,y2:i}); }
+for(let i=0;i<WORLD;i+=400){ roads.push({x1:i,y1:0,x2:i,y2:WORLD}); }
+
+// Mission
+let mission = null;
+let missionTimer = 0;
+const missions = [
+  { text:'Livrer le colis au marche', target:{x:1200,y:800}, reward:5000 },
+  { text:'Echapper a la police', target:null, reward:8000, chase:true },
+  { text:'Aller au village', target:{x:3200,y:3200}, reward:3000 },
+];
+let missionIdx = 0;
+
+function startMission(){
+  const m = missions[missionIdx % missions.length];
+  mission = { ...m, done:false };
+  missionTimer = 0;
+  if(m.target){ /* marker */ }
+  missionIdx++;
+  showMsg('Mission: '+m.text);
+}
+function showMsg(t){ const el=document.getElementById('msg'); el.textContent=t; setTimeout(()=>{if(el.textContent===t)el.textContent='';},3000); }
+
+let camX=0, camY=0;
+let dayTime = 0;
+
+function update(){
+  dayTime += 0.0005;
+  // player input
+  const speed = player.inCar ? 6 : (keys['shift']?4:2);
+  if(keys['z']||keys['w']||keys['arrowup']){ player.angle = Math.atan2(-1,0)+Math.PI/2? player.angle : player.angle; }
+  // movement relative to angle
+  let dx=0, dy=0;
+  if(keys['z']||keys['w']||keys['arrowup']) dy -= speed;
+  if(keys['s']||keys['arrowdown']) dy += speed;
+  if(keys['q']||keys['a']||keys['arrowleft']) dx -= speed;
+  if(keys['d']||keys['arrowright']) dx += speed;
+  if(dx!==0||dy!==0){
+    const a = Math.atan2(dy,dx);
+    if(player.inCar){
+      player.inCar.angle = a;
+      player.inCar.x += Math.cos(a)*speed*1.5;
+      player.inCar.y += Math.sin(a)*speed*1.5;
+      player.x = player.inCar.x;
+      player.y = player.inCar.y;
+      player.angle = a;
+    } else {
+      player.angle = a;
+      player.x += Math.cos(a)*speed;
+      player.y += Math.sin(a)*speed;
+    }
+  }
+  // clamp
+  player.x = Math.max(0,Math.min(WORLD,player.x));
+  player.y = Math.max(0,Math.min(WORLD,player.y));
+
+  // enter/exit car
+  if(keys['e']){
+    keys['e']=false;
+    if(player.inCar){ player.inCar=null; }
+    else {
+      let nearest=null, nd=60;
+      for(const c of cars){ const d=Math.hypot(c.x-player.x,c.y-player.y); if(d<nd){nd=d;nearest=c;} }
+      if(nearest){ player.inCar=nearest; }
+    }
+  }
+
+  // shoot
+  if(keys[' ']){
+    keys[' ']=false;
+    const a=player.angle;
+    bullets.push({x:player.x,y:player.y,vx:Math.cos(a)*12,vy:Math.sin(a)*12,life:40});
+    // wanted++
+    if(!player.inCar) player.wanted = Math.min(5, player.wanted+0.05);
+  }
+
+  // NPCs wander
+  for(const n of npcs){
+    n.timer--;
+    if(n.timer<=0){ n.angle=Math.random()*Math.PI*2; n.timer=100+Math.random()*200; }
+    n.x += Math.cos(n.angle)*n.speed;
+    n.y += Math.sin(n.angle)*n.speed;
+    if(n.x<0||n.x>WORLD) n.angle=Math.PI-n.angle;
+    if(n.y<0||n.y>WORLD) n.angle=-n.angle;
+  }
+
+  // Police spawn based on wanted
+  if(player.wanted>0 && police.length < player.wanted*2){
+    police.push({x:player.x+ (Math.random()-0.5)*600, y:player.y+(Math.random()-0.5)*600, angle:0, speed:3.5, hp:100});
+  }
+  // police chase
+  for(const p of police){
+    const a = Math.atan2(player.y-p.y, player.x-p.x);
+    p.angle=a;
+    p.x += Math.cos(a)*p.speed;
+    p.y += Math.sin(a)*p.speed;
+  }
+  // wanted decay
+  if(player.wanted>0) player.wanted = Math.max(0, player.wanted - 0.001);
+
+  // bullets
+  for(let i=bullets.length-1;i>=0;i--){
+    const b=bullets[i];
+    b.x+=b.vx; b.y+=b.vy; b.life--;
+    if(b.life<=0){ bullets.splice(i,1); continue; }
+    // hit police
+    for(let j=police.length-1;j>=0;j--){
+      const p=police[j];
+      if(Math.hypot(p.x-b.x,p.y-b.y)<20){ police.splice(j,1); bullets.splice(i,1); player.money+=500; player.wanted=Math.min(5,player.wanted+0.2); break; }
+    }
+    // hit npcs (criminal)
+    for(const n of npcs){
+      if(Math.hypot(n.x-b.x,n.y-b.y)<18){ n.hp-=40; if(n.hp<=0){ n.x=Math.random()*WORLD; n.y=Math.random()*WORLD; n.hp=100; player.money+=200; player.wanted=Math.min(5,player.wanted+0.3); } }
+    }
+  }
+
+  // police hit player
+  for(const p of police){
+    if(Math.hypot(p.x-player.x,p.y-player.y)<25){
+      player.hp -= 0.5;
+      if(player.hp<=0){ player.hp=100; player.x=2000; player.y=2000; player.wanted=0; police.length=0; showMsg('WASTED'); }
+    }
+  }
+
+  // mission handling
+  if(mission && !mission.done){
+    missionTimer++;
+    if(mission.target){
+      const d = Math.hypot(player.x-mission.target.x, player.y-mission.target.y);
+      if(d<60){ mission.done=true; player.money+=mission.reward; showMsg('Mission complete! +'+mission.reward); mission=null; }
+    } else if(mission.chase){
+      if(player.wanted<=0 && missionTimer>200){ mission.done=true; player.money+=mission.reward; showMsg('Echappe! +'+mission.reward); mission=null; }
+    }
+  }
+
+  // camera follow
+  camX = player.x - canvas.width/2;
+  camY = player.y - canvas.height/2;
+  camX = Math.max(0,Math.min(WORLD-canvas.width,camX));
+  camY = Math.max(0,Math.min(WORLD-canvas.height,camY));
+
+  // UI
+  document.getElementById('money').textContent = Math.floor(player.money);
+  document.getElementById('hp').textContent = Math.floor(player.hp);
+  document.getElementById('wanted').textContent = '★'.repeat(Math.floor(player.wanted)) || '0';
+  document.getElementById('mission').textContent = mission?mission.text:'Aucune (M)';
+  if(keys['m']){ keys['m']=false; if(!mission) startMission(); }
+}
+
+function draw(){
+  // sky/day
+  const t = (Math.sin(dayTime)+1)/2;
+  ctx.fillStyle = `rgb(${135*t+20},${180*t+20},${220*t+20})`;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  ctx.save();
+  ctx.translate(-camX,-camY);
+
+  // ground (savanna)
+  ctx.fillStyle='#c2a86b';
+  ctx.fillRect(0,0,WORLD,WORLD);
+  // grass patches
+  ctx.fillStyle='#8fb06b';
+  for(let i=0;i<200;i++){ ctx.fillRect((i*97)%WORLD,(i*131)%WORLD,200,200); }
+
+  // roads
+  ctx.strokeStyle='#444'; ctx.lineWidth=40;
+  for(const r of roads){ ctx.beginPath(); ctx.moveTo(r.x1,r.y1); ctx.lineTo(r.x2,r.y2); ctx.stroke(); }
+  ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.setLineDash([20,20]);
+  for(const r of roads){ ctx.beginPath(); ctx.moveTo(r.x1,r.y1); ctx.lineTo(r.x2,r.y2); ctx.stroke(); }
+  ctx.setLineDash([]);
+
+  // buildings
+  for(const b of buildings){
+    ctx.fillStyle=b.color;
+    ctx.fillRect(b.x,b.y,b.w,b.h);
+    ctx.strokeStyle='#111'; ctx.lineWidth=2; ctx.strokeRect(b.x,b.y,b.w,b.h);
+    if(b.type==='shop'){ ctx.fillStyle='#ffcc00'; ctx.fillRect(b.x+5,b.y+5,20,10); }
+  }
+
+  // trees
+  for(const tr of trees){
+    ctx.fillStyle='#2d5a2d';
+    ctx.beginPath(); ctx.arc(tr.x,tr.y,tr.r,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#5a3a1a';
+    ctx.fillRect(tr.x-2,tr.y,tr.r*0.4,tr.r*0.6);
+  }
+
+  // cars
+  for(const c of cars){
+    ctx.save();
+    ctx.translate(c.x,c.y);
+    ctx.rotate(c.angle);
+    ctx.fillStyle=c.color;
+    ctx.fillRect(-18,-10,36,20);
+    ctx.fillStyle='#222';
+    ctx.fillRect(-12,-8,8,5); ctx.fillRect(4,-8,8,5);
+    ctx.restore();
+  }
+
+  // npcs
+  for(const n of npcs){
+    ctx.fillStyle='#d4a574';
+    ctx.beginPath(); ctx.arc(n.x,n.y,8,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#333';
+    ctx.fillRect(n.x-6,n.y+2,12,10);
+  }
+
+  // police
+  for(const p of police){
+    ctx.save();
+    ctx.translate(p.x,p.y);
+    ctx.rotate(p.angle);
+    ctx.fillStyle='#1a3cff';
+    ctx.fillRect(-18,-10,36,20);
+    ctx.fillStyle='#fff';
+    ctx.fillRect(-18,-10,18,20);
+    ctx.fillStyle='#ff0000';
+    ctx.fillRect(-4,-4,8,8);
+    ctx.restore();
+  }
+
+  // player
+  if(player.inCar){
+    // drawn as car already? draw marker
+  } else {
+    ctx.fillStyle='#ff3366';
+    ctx.beginPath(); ctx.arc(player.x,player.y,9,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#222';
+    ctx.fillRect(player.x-7,player.y+2,14,10);
+  }
+  // if in car, highlight car
+  if(player.inCar){
+    ctx.strokeStyle='#ffcc00'; ctx.lineWidth=3;
+    ctx.strokeRect(player.inCar.x-20,player.inCar.y-12,40,24);
+  }
+
+  // bullets
+  ctx.fillStyle='#ffff00';
+  for(const b of bullets){ ctx.beginPath(); ctx.arc(b.x,b.y,3,0,Math.PI*2); ctx.fill(); }
+
+  // mission marker
+  if(mission && mission.target){
+    ctx.strokeStyle='#00ff00'; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.arc(mission.target.x,mission.target.y,30,0,Math.PI*2); ctx.stroke();
+    ctx.fillStyle='#00ff00'; ctx.font='16px sans-serif'; ctx.fillText('X',mission.target.x-6,mission.target.y+6);
+  }
+
+  ctx.restore();
+
+  // minimap
+  const mm = document.getElementById('minimap');
+  const mctx = mm.getContext('2d');
+  mctx.fillStyle='#1a3a1a'; mctx.fillRect(0,0,180,180);
+  const s = 180/WORLD;
+  mctx.fillStyle='#888';
+  for(const b of buildings){ mctx.fillRect(b.x*s,b.y*s,Math.max(2,b.w*s),Math.max(2,b.h*s)); }
+  mctx.fillStyle='#ff3366'; mctx.fillRect(player.x*s-2,player.y*s-2,4,4);
+  mctx.fillStyle='#1a3cff';
+  for(const p of police){ mctx.fillRect(p.x*s-1,p.y*s-1,3,3); }
+  // mission
+  if(mission && mission.target){ mctx.fillStyle='#00ff00'; mctx.fillRect(mission.target.x*s-2,mission.target.y*s-2,4,4); }
+}
+
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
